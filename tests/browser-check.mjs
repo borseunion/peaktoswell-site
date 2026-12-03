@@ -82,6 +82,18 @@ await page.waitForSelector('.day');
 await shot(page, '11-soelden-forecast-top', true);
 await page.getByRole('button', { name: /Base/ }).click();
 await shot(page, '12-soelden-forecast-base', true);
+// Copy and Share (0.8): the text reaches the clipboard and names the elevation on screen; this Chrome has no share menu, so Share shows the two links.
+await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+await page.getByRole('button', { name: 'Copy', exact: true }).click();
+await page.waitForSelector('.toast:not([hidden])');
+const copied = await page.evaluate(() => navigator.clipboard.readText());
+console.log('toast:', await page.locator('.toast').innerText(), '| copied:', JSON.stringify(copied));
+if (!/· base \d+ m · ski forecast\n/.test(copied) || !copied.endsWith('#/resort/at-soelden/forecast')) problems.push('the copied text is not the forecast of the elevation on screen');
+await shot(page, '12a-soelden-forecast-copied');
+await page.getByRole('button', { name: 'Share', exact: true }).click();
+console.log('share menu on this device:', await page.evaluate(() => Boolean(navigator.share)), '| links shown:', await page.locator('.share-links:not([hidden]) a').allInnerTexts().then((t) => t.join(', ')));
+await page.evaluate(() => window.scrollTo(0, 0));
+await shot(page, '12b-soelden-forecast-share-links');
 await page.getByRole('link', { name: 'Satellite', exact: true }).click();
 // Needs the backend's satellite files (backend 0.7.0); before them the tab says "No satellite image yet".
 const loaded = (selector) => page.waitForFunction((s) => { const i = document.querySelector(s); return i && i.complete && i.naturalWidth > 0; }, selector);

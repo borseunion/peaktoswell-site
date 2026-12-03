@@ -12,7 +12,7 @@
 //   data/satellite/<id>.json     when the resort's satellite picture was taken, and its credit
 //   data/satellite/<id>.webp     the picture
 
-export const VERSION = '0.7'; // shown on the About screen
+export const VERSION = '0.8'; // shown on the About screen
 export const DATA = 'data/';
 export const STALE_HOURS = 24; // the backend's own rule (publish.py, STALE_AFTER_HOURS)
 const HOUR = 3600 * 1000;
@@ -413,6 +413,37 @@ export function levelView(forecast, key, openedBefore = null) {
   };
 }
 
+// ---------------------------------------------------------------- sharing the forecast
+
+export const SITE = 'https://peaktoswell.com/';
+
+/**
+ * The forecast of one elevation as plain text, for Share and Copy: a heading, a line per day, the best day
+ * and the address of the resort's Forecast tab. '' when there is nothing to send. Avalanche danger is left
+ * out on purpose: away from the app it would stand without its explanation; the address leads to it.
+ */
+export function shareText(resort, forecast, levelKey, openedBefore = null) {
+  const view = levelView(forecast, levelKey, openedBefore);
+  if (!resort || !view || !view.days.length) return '';
+  const level = forecast.levels.find((l) => l.key === view.key);
+  const on = view.switches.find((s) => s.on);
+  const lines = [[resort.name, [on.name.toLowerCase(), on.metres].filter(Boolean).join(' '), 'ski forecast'].filter(Boolean).join(' · ')];
+  view.days.forEach((d, n) => {
+    const day = level.days[n];
+    const when = `${d.weekday} ${d.short}`;
+    if (d.lifts.kind === 'off') return lines.push(`${when} · out of season`);
+    const wind = span(day.wind_kmh);
+    const parts = [when, d.score === null ? '' : `${d.score} ${d.rating}`, d.line1, wind ? `wind ${wind} km/h` : '', isNumber(day.gust_kmh) ? `gusts ${day.gust_kmh}` : ''];
+    if (d.lifts.kind === 'medium' || d.lifts.kind === 'high') parts.push(d.lifts.text.toLowerCase());
+    return lines.push(parts.filter(Boolean).join(' · '));
+  });
+  const inSeason = view.days.filter((d) => d.lifts.kind !== 'off' && d.score !== null);
+  const best = inSeason.reduce((a, d) => (a && a.score >= d.score ? a : d), null);
+  if (best) lines.push(`Best day: ${best.weekday} ${best.short} (${best.score})`);
+  lines.push(`${SITE}#/resort/${resort.id}/forecast`);
+  return lines.join('\n');
+}
+
 // ---------------------------------------------------------------- avalanche danger
 //
 // Two things, kept apart. The official danger level is the warning service's (data/avalanche/<id>.json,
@@ -740,6 +771,9 @@ const ICON = {
   clock: icon('<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path>', 18),
   expand: icon('<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"></path>', 18),
   close: icon('<path d="M6 6l12 12M18 6 6 18"></path>', 20),
+  copy: icon('<rect x="8.5" y="8.5" width="12" height="12" rx="2.5"></rect><path d="M15.5 5.5v-.5a2 2 0 0 0-2-2H5.5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h.5"></path>', 18),
+  share: icon('<path d="M12 15V3.5M7.5 8 12 3.5 16.5 8"></path><path d="M5 12v6.5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V12"></path>', 18),
+  done: icon('<path d="M5 12.5l4.5 4.5L19 7.5"></path>', 16),
   offline: icon('<path d="M3 3l18 18M5 12.5a10 10 0 0 1 3.5-2.3M2 8.8a15 15 0 0 1 4-2.5M12 5a15 15 0 0 1 10 3.8M15.5 10.4a10 10 0 0 1 3.5 2.1M8.5 16a5 5 0 0 1 7 0M12 19.5v.5"></path>', 18),
   navResorts: '<svg class="solid" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19 9 8l4 6 3-4 5 9z"></path></svg>',
   navFavs: '<svg class="solid" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z"></path></svg>',
@@ -1029,7 +1063,17 @@ function liftsHtml(lifts) {
 }
 
 /** The Forecast tab. forecast is the resort's file, or null when it has none. */
-export function forecastHtml(forecast, levelKey, now = Date.now(), openedBefore = null, strip = '') {
+/**
+ * Copy and Share under the elevation switch. The text travels in the row itself, so the page only has to
+ * hand it on. The two links stay hidden: the page shows them where the device has no share menu of its own.
+ */
+export function shareHtml(text) {
+  if (!text) return '';
+  const sent = encodeURIComponent(text);
+  return `<div class="share" data-text="${esc(text)}"><button type="button" class="act" data-copy>${ICON.copy}Copy</button><button type="button" class="act act-ink" data-share>${ICON.share}Share</button><div class="share-links" hidden><a class="more" href="https://wa.me/?text=${sent}" target="_blank" rel="noopener">WhatsApp${ICON.out}</a><a class="more" href="viber://forward?text=${sent}">Viber${ICON.out}</a></div></div>`;
+}
+
+export function forecastHtml(forecast, levelKey, now = Date.now(), openedBefore = null, strip = '', resort = null) {
   const view = levelView(forecast, levelKey, openedBefore);
   if (!view || !view.days.length) {
     return noteCard('No forecast yet', 'The forecast for this resort has not been computed yet. It is refreshed twice a day.');
@@ -1038,6 +1082,7 @@ export function forecastHtml(forecast, levelKey, now = Date.now(), openedBefore 
   const age = hoursSince(forecast.generated_at, now);
   if (age !== null && age > STALE_HOURS) parts.push(`<div class="banner banner-old">${ICON.clock}<span>Old forecast · made ${esc(fmtStamp(forecast.generated_at))}</span></div>`);
   parts.push(`<div class="seg" role="group" aria-label="Elevation">${view.switches.map((s) => `<button type="button" data-level="${esc(s.key)}" aria-pressed="${s.on}"><b>${esc(s.name)}</b><span>${esc(s.metres)}</span></button>`).join('')}</div>`);
+  parts.push(shareHtml(shareText(resort, forecast, view.key, openedBefore)));
   if (strip) parts.push(strip); // today's official avalanche level
   const todayIso = today(new Date(now));
   const signs = new Map(signDays(forecast, todayIso).map((d) => [d.date, d.signs.map((s) => signHtml(signView(s, todayIso, true))).join('')]));
@@ -1120,7 +1165,7 @@ export function resortHtml(row, tab, status, forecast, isFav, level, loading, sa
   const running = row.state === 'open' || row.state === 'closed_today' || (status && status.season && status.season.phase === 'running');
   const openedBefore = running && season.opens ? season.opens : null;
   let body;
-  if (tab === 'forecast') body = forecast === undefined ? loading : forecastHtml(forecast, level, Date.now(), openedBefore, avalancheStripHtml(row, av));
+  if (tab === 'forecast') body = forecast === undefined ? loading : forecastHtml(forecast, level, Date.now(), openedBefore, avalancheStripHtml(row, av), row);
   else if (tab === 'satellite') body = satellite === undefined ? loading : satelliteHtml(row, satellite);
   else if (tab === 'about') body = status === undefined ? loading : aboutTabHtml(row, status);
   else body = status === undefined ? loading : statusHtml(row, status, new Date(), av, forecast || null);
@@ -1359,6 +1404,46 @@ function start() {
     if (!keepScroll) window.scrollTo(0, 0);
   }
 
+  // Puts text on the clipboard; the older way for a browser that has no clipboard or refuses it.
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.cssText = 'position:fixed;left:0;top:0;opacity:0';
+      document.body.appendChild(area);
+      area.select();
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch {
+        ok = false;
+      }
+      area.remove();
+      return ok;
+    }
+  }
+
+  // A short message over the bottom bar. It lives outside the app's root, so a redraw does not take it away.
+  let toastTimer = 0;
+  function toast(text, ok = true) {
+    let box = document.getElementById('toast');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'toast';
+      box.className = 'toast';
+      box.setAttribute('role', 'status');
+      document.body.appendChild(box);
+    }
+    box.innerHTML = `${ok ? ICON.done : ''}<span>${esc(text)}</span>`;
+    box.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { box.hidden = true; }, 2600);
+  }
+
   function drawResults() {
     const box = document.getElementById('results');
     if (box) box.innerHTML = resultsHtml(S.rows, S.favs, S.query, S.index && S.index.generated_at, S.baseSaved);
@@ -1459,6 +1544,19 @@ function start() {
     if (level) {
       S.level = level.getAttribute('data-level');
       draw(true);
+      return;
+    }
+    const share = event.target.closest('.share');
+    if (share && event.target.closest('[data-copy]')) {
+      copyText(share.getAttribute('data-text')).then((ok) => toast(ok ? 'Forecast copied' : 'Could not copy: select the text and copy it by hand', ok));
+      return;
+    }
+    if (share && event.target.closest('[data-share]')) {
+      const text = share.getAttribute('data-text');
+      const links = share.querySelector('.share-links');
+      // The phone's own menu (WhatsApp, Viber, mail …). The address is inside the text: some apps drop one of the two when both are given.
+      if (navigator.share) navigator.share({ text }).catch((error) => { if (error && error.name !== 'AbortError' && links) links.hidden = false; });
+      else if (links) links.hidden = !links.hidden;
       return;
     }
     if (event.target.closest('[data-zoom]')) {

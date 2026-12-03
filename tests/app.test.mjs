@@ -843,3 +843,37 @@ test('nothing the app draws reads milder than the official level', () => {
     if (view) assert.ok(!SOOTHING.test(`${view.name} ${view.text}`), `${sign.key}: ${view.text}`);
   }
 });
+
+// ---------------------------------------------------------------- sharing the forecast (0.8)
+
+test('the text that Share and Copy send', () => {
+  const text = app.shareText({ name: 'Sölden', id: 'at-soelden' }, FORECAST, 'top');
+  const lines = text.split('\n');
+  assert.equal(lines[0], 'Sölden · top 3340 m · ski forecast');
+  assert.equal(lines.length, FORECAST.levels.find((l) => l.key === 'top').days.length + 3);
+  assert.equal(lines.at(-1), 'https://peaktoswell.com/#/resort/at-soelden/forecast');
+  assert.equal(lines.at(-2), 'Best day: Sun 22 Nov (97)'); // inside the season only, as on the tab
+  assert.match(lines[1], /^Sat 21 Nov · \d+ \w+ · \u221222° feels · 7 cm new · wind 30–31 km\/h · gusts 40 · lifts may stop: medium chance$/);
+  assert.match(lines[2], /no new snow · wind 18 km\/h · gusts 37$/); // a low chance is not worth a word
+  assert.equal(lines[3], 'Mon 23 Nov · out of season');
+  assert.ok(!/kn\b/.test(text));
+  assert.ok(!/avalanche/i.test(text)); // left to the app, where its explanation stands beside it
+  assert.match(app.shareText({ name: 'Sölden', id: 'at-soelden' }, FORECAST, 'base'), /^Sölden · base 1350 m · ski forecast\n/);
+  assert.equal(app.shareText({ name: 'Sölden', id: 'at-soelden' }, null, 'top'), '');
+  assert.equal(app.shareText(null, FORECAST, 'top'), '');
+});
+
+test('Copy and Share on the Forecast tab', () => {
+  const row = { name: 'A "quoted" <name>', id: 'at-soelden' };
+  const html = app.forecastHtml(FORECAST, 'top', NOW.getTime(), null, '', row);
+  assert.match(html, /<button type="button" class="act" data-copy>/);
+  assert.match(html, /<button type="button" class="act act-ink" data-share>/);
+  assert.match(html, /data-text="A &quot;quoted&quot; &lt;name&gt; · top 3340 m · ski forecast\n/);
+  assert.match(html, /<div class="share-links" hidden><a class="more" href="https:\/\/wa\.me\/\?text=A%20%22quoted%22%20%3Cname%3E/);
+  assert.match(html, /href="viber:\/\/forward\?text=A%20/);
+  assert.ok(html.indexOf('class="share"') > html.indexOf('class="seg"') && html.indexOf('class="share"') < html.indexOf('class="fc-head"'));
+  // Without a resort, or without a forecast, there is nothing to send and no button.
+  assert.ok(!app.forecastHtml(FORECAST, 'top', NOW.getTime()).includes('data-share'));
+  assert.ok(!app.forecastHtml(null, 'top', NOW.getTime(), null, '', row).includes('data-share'));
+  assert.equal(app.shareHtml(''), '');
+});
