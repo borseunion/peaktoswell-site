@@ -12,7 +12,7 @@
 //   data/satellite/<id>.json     when the resort's satellite picture was taken, and its credit
 //   data/satellite/<id>.webp     the picture
 
-export const VERSION = '0.8'; // shown on the About screen
+export const VERSION = '0.9'; // shown on the About screen
 export const DATA = 'data/';
 export const STALE_HOURS = 24; // the backend's own rule (publish.py, STALE_AFTER_HOURS)
 const HOUR = 3600 * 1000;
@@ -377,6 +377,43 @@ export function liftsView(day, openedBefore = null) {
   return { kind: chance, text: `Lifts may stop: ${chance} chance`, cause: chance === 'low' ? '' : causeText(main) };
 }
 
+// The sky during the ski day (engine 0.4.0: sky, shares of the hours named in the file's sky_hours).
+// Snow that falls at night is in the new snow and gives no icon.
+const SKY = {
+  sun: ['Sunny', '<circle cx="12" cy="12" r="4"></circle><path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"></path>'],
+  sun_cloud: ['Sun and cloud', '<path d="M11.4 7.7a3 3 0 1 0-5 3.1"></path><path d="M8.5 2.5V4M2.5 8.5H4M4.3 4.3l1 1M12.7 4.3l-1 1"></path><path d="M10 20h7.5a3.5 3.5 0 0 0 .4-6.98A4.8 4.8 0 0 0 8.9 12.4 3.9 3.9 0 0 0 10 20z"></path>'],
+  cloud: ['Cloudy', '<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.1 9.6 4.5 4.5 0 0 0 7 18.5z"></path>'],
+  snow: ['Snow', '<path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"></path><path d="M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5"></path>'],
+  rain: ['Rain', '<path d="M7 15h10a3.8 3.8 0 0 0 .5-7.57A5.3 5.3 0 0 0 7.2 6.6 4.3 4.3 0 0 0 7 15z"></path><path d="M8.5 17.5l-1 3M12.5 17.5l-1 3M16.5 17.5l-1 3"></path>'],
+};
+const SKY_SHOWN = 3;
+
+/** Up to three kinds of sky with their share of the ski day, the largest first. A kind the app does not know is left out. */
+export function skyView(day) {
+  const list = day && Array.isArray(day.sky) ? day.sky : [];
+  return list
+    .filter((item) => item && SKY[item.kind] && isNumber(item.pct) && item.pct > 0)
+    .slice(0, SKY_SHOWN)
+    .map((item) => ({ kind: item.kind, name: SKY[item.kind][0], pct: Math.round(item.pct) }));
+}
+
+const skyIcon = (kind, size, label = '') =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ${label ? `role="img" aria-label="${esc(label)}"` : 'aria-hidden="true"'}>${SKY[kind][1]}</svg>`;
+
+/** The row of icons at the top of a day's text. */
+export function skyHtml(sky) {
+  if (!sky || !sky.length) return '';
+  return `<div class="day-sky">${sky.map((s) => `<span>${skyIcon(s.kind, 20, s.name)}<b>${s.pct}%</b></span>`).join('')}</div>`;
+}
+
+/** Under the list: what the icons stand for, and for which hours. '' when no day of the level has any. */
+export function skyKeyHtml(forecast, view) {
+  if (!view || !view.days.some((d) => d.sky.length)) return '';
+  const hours = forecast && Array.isArray(forecast.sky_hours) && forecast.sky_hours.every(isNumber) && forecast.sky_hours.length === 2 ? forecast.sky_hours : null;
+  const clock = (h) => `${String(h).padStart(2, '0')}:00`;
+  return `<div class="sky-key"><span>Sky during the ski day${hours ? `, ${clock(hours[0])}–${clock(hours[1])}` : ''} · share of its hours</span><div>${Object.keys(SKY).map((kind) => `<span>${skyIcon(kind, 18)}${SKY[kind][0]}</span>`).join('')}</div></div>`;
+}
+
 export function dayView(day, openedBefore = null) {
   const snow = day.new_snow_cm;
   const wind = span(day.wind_kmh);
@@ -390,6 +427,7 @@ export function dayView(day, openedBefore = null) {
     look: scoreClass(day.score),
     rating: ratingWord(day.rating),
     why: whyText(day),
+    sky: skyView(day),
     line1: `${temp(day.feels_c)} feels · ${isNumber(snow) && snow > 0 ? `${snow} cm new` : 'no new snow'}`,
     line2,
     lifts: liftsView(day, openedBefore),
@@ -433,7 +471,7 @@ export function shareText(resort, forecast, levelKey, openedBefore = null) {
     const when = `${d.weekday} ${d.short}`;
     if (d.lifts.kind === 'off') return lines.push(`${when} · out of season`);
     const wind = span(day.wind_kmh);
-    const parts = [when, d.score === null ? '' : `${d.score} ${d.rating}`, d.line1, wind ? `wind ${wind} km/h` : '', isNumber(day.gust_kmh) ? `gusts ${day.gust_kmh}` : ''];
+    const parts = [when, d.score === null ? '' : `${d.score} ${d.rating}`, d.sky.length ? d.sky[0].name.toLowerCase() : '', d.line1, wind ? `wind ${wind} km/h` : '', isNumber(day.gust_kmh) ? `gusts ${day.gust_kmh}` : ''];
     if (d.lifts.kind === 'medium' || d.lifts.kind === 'high') parts.push(d.lifts.text.toLowerCase());
     return lines.push(parts.filter(Boolean).join(' · '));
   });
@@ -1089,9 +1127,10 @@ export function forecastHtml(forecast, levelKey, now = Date.now(), openedBefore 
   parts.push(`<div class="fc-head"><span>Ski score 0–100 · best 4 hours of the day</span>${view.best ? `<b>${esc(view.best)}</b>` : ''}</div>`);
   const days = view.days.map(
     (d) =>
-      `<div class="day${d.lifts.kind === 'off' ? ' off' : ''}"><div class="day-date"><b>${esc(d.weekday)}</b><span>${esc(d.short)}</span></div><div class="day-score"><div class="score score-${d.lifts.kind === 'off' ? 'off' : d.look}">${esc(d.score ?? '–')}</div><span>${esc(d.rating)}</span></div><div class="day-main">${d.why ? `<div class="day-why">${esc(d.why)}</div>` : ''}<div class="day-l1">${esc(d.line1)}</div><div class="day-l2">${esc(d.line2)}</div>${liftsHtml(d.lifts)}${signs.has(d.date) ? `<div class="day-signs">${signs.get(d.date)}</div>` : ''}</div></div>`,
+      `<div class="day${d.lifts.kind === 'off' ? ' off' : ''}"><div class="day-date"><b>${esc(d.weekday)}</b><span>${esc(d.short)}</span></div><div class="day-score"><div class="score score-${d.lifts.kind === 'off' ? 'off' : d.look}">${esc(d.score ?? '–')}</div><span>${esc(d.rating)}</span></div><div class="day-main">${d.why ? `<div class="day-why">${esc(d.why)}</div>` : ''}${skyHtml(d.sky)}<div class="day-l1">${esc(d.line1)}</div><div class="day-l2">${esc(d.line2)}</div>${liftsHtml(d.lifts)}${signs.has(d.date) ? `<div class="day-signs">${signs.get(d.date)}</div>` : ''}</div></div>`,
   );
   parts.push(cardOf(days));
+  parts.push(skyKeyHtml(forecast, view));
   const models = Array.isArray(forecast.models) ? forecast.models.length : 0;
   const made = fmtStamp(forecast.generated_at);
   const off = view.offDays ? ' On days marked out of season the lifts are not expected to run: the score rates the weather only.' : '';
@@ -1224,7 +1263,7 @@ export function aboutHtml(rows) {
     entry('Open-Meteo', 'https://open-meteo.com', 'open-meteo.com', 'Weather model data for the forecast and the avalanche signs.', 'Weather data by Open-Meteo.com, CC BY 4.0.'),
     entry('Copernicus Sentinel-2', 'https://dataspace.copernicus.eu', 'copernicus.eu', 'The satellite image of each resort: the newest clear one.', 'Contains modified Copernicus Sentinel data.'),
   ];
-  const reading = `<div class="panel note-card"><p>The ski score rates the weather only. It does not say whether the lifts run or how much snow lies on the slopes. Under 80, the main reason is named: in cloud, very cold, strong wind, heavy snowfall.</p><p>The chance that lifts stop is an estimate from the forecast, not the resort’s decision.</p></div>`;
+  const reading = `<div class="panel note-card"><p>The ski score rates the weather only. It does not say whether the lifts run or how much snow lies on the slopes. Under 80, the main reason is named: in cloud, very cold, strong wind, heavy snowfall.</p><p>The small icons show the sky during the ski day, 09:00 to 16:00 at the resort, and the share of those hours each kind holds. Snow that falls at night is counted in the new snow, not in the icons.</p><p>The chance that lifts stop is an estimate from the forecast, not the resort’s decision.</p></div>`;
   const fact = (key, value) => `<div class="kv fact"><span>${key}</span><span class="v">${esc(value)}</span></div>`;
   return `<div class="topline"><div class="brand">PEAKTOSWELL</div><span></span></div><main class="screen"><h1>About &amp; data sources</h1><p class="lead">Live lift and slope status, a 7-day forecast at three elevations, a satellite image and the official avalanche danger for ${rows.length} European ski resorts. Free, no ads, no accounts.</p><div class="sec"><h2>Read more</h2><span></span></div><div class="card"><a class="entry entry-link" href="#/about/avalanche"><div class="entry-top"><b>Avalanche information*</b>${ICON.go}</div><p>The official level, our signs, what they cannot see</p></a></div><div class="sec"><h2>Data sources</h2><span></span></div>${cardOf(sources)}<div class="sec"><h2>How to read it</h2><span></span></div>${reading}<div class="panel">${fact('Publisher', 'Boris Zarev')}${fact('Version', `${VERSION} · early build`)}</div><div class="fine">Resort photos and ski maps come with later builds.</div></main>${navHtml('about')}`;
 }

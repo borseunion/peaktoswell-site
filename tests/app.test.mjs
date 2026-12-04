@@ -877,3 +877,45 @@ test('Copy and Share on the Forecast tab', () => {
   assert.ok(!app.forecastHtml(null, 'top', NOW.getTime(), null, '', row).includes('data-share'));
   assert.equal(app.shareHtml(''), '');
 });
+
+// ---------------------------------------------------------------- the sky during the ski day (0.9, engine 0.4.0)
+
+const withSky = (list) => ({ ...FORECAST, sky_hours: [9, 16], levels: FORECAST.levels.map((l) => (l.key === 'top' ? { ...l, days: l.days.map((d, n) => (list[n] ? { ...d, sky: list[n] } : d)) } : l)) });
+
+test('the sky icons: up to three kinds with their share, unknown kinds left out', () => {
+  assert.deepEqual(app.skyView({ sky: [{ kind: 'sun_cloud', pct: 50 }, { kind: 'sun', pct: 40 }, { kind: 'cloud', pct: 10 }] }), [
+    { kind: 'sun_cloud', name: 'Sun and cloud', pct: 50 }, { kind: 'sun', name: 'Sunny', pct: 40 }, { kind: 'cloud', name: 'Cloudy', pct: 10 }]);
+  assert.deepEqual(app.skyView({ sky: [{ kind: 'snow', pct: 40 }, { kind: 'cloud', pct: 30 }, { kind: 'rain', pct: 20 }, { kind: 'sun', pct: 10 }] }).map((s) => s.kind), ['snow', 'cloud', 'rain']);
+  assert.deepEqual(app.skyView({ sky: [{ kind: 'hail', pct: 60 }, { kind: 'sun', pct: 40 }, null, { kind: 'rain' }, { kind: 'cloud', pct: 0 }] }), [{ kind: 'sun', name: 'Sunny', pct: 40 }]);
+  assert.deepEqual(app.skyView({}), []);
+  assert.deepEqual(app.skyView({ sky: 'sun' }), []);
+  assert.equal(app.skyHtml([]), '');
+  const html = app.skyHtml(app.skyView({ sky: [{ kind: 'sun', pct: 100 }] }));
+  assert.match(html, /^<div class="day-sky"><span><svg [^>]*role="img" aria-label="Sunny">.*<\/svg><b>100%<\/b><\/span><\/div>$/);
+});
+
+test('the Forecast tab with the sky: the row above the weather, the key under the list', () => {
+  const doc = withSky([[{ kind: 'snow', pct: 60 }, { kind: 'cloud', pct: 40 }], [{ kind: 'sun', pct: 100 }]]);
+  const html = app.forecastHtml(doc, 'top', NOW.getTime());
+  assert.equal(html.split('class="day-sky"').length - 1, 2); // the two days that have it; the others have no row
+  assert.match(html, /<div class="day-main">(<div class="day-why">[^<]*<\/div>)?<div class="day-sky">.*?<\/div><div class="day-l1">/);
+  assert.match(html, /aria-label="Snow"><path[^>]*><\/path><path[^>]*><\/path><\/svg><b>60%<\/b><\/span><span><svg [^>]*aria-label="Cloudy">/);
+  assert.match(html, /<div class="sky-key"><span>Sky during the ski day, 09:00–16:00 · share of its hours<\/span>/);
+  for (const word of ['Sunny', 'Sun and cloud', 'Cloudy', 'Snow', 'Rain']) assert.ok(html.includes(`</svg>${word}</span>`), word);
+  assert.ok(html.indexOf('class="sky-key"') > html.lastIndexOf('class="day-l2"'));
+  // A file of an engine before 0.4.0: no row and no key.
+  const plain = app.forecastHtml(FORECAST, 'top', NOW.getTime());
+  assert.ok(!plain.includes('day-sky') && !plain.includes('sky-key'));
+  // Another elevation of the same file, whose days have none: no key there either.
+  assert.ok(!app.forecastHtml(doc, 'base', NOW.getTime()).includes('sky-key'));
+  assert.match(app.skyKeyHtml({ sky_hours: 'x' }, app.levelView(doc, 'top')), /<span>Sky during the ski day · share of its hours<\/span>/);
+});
+
+test('the shared text names the sky that holds most of the ski day', () => {
+  const doc = withSky([[{ kind: 'snow', pct: 60 }, { kind: 'cloud', pct: 40 }], [{ kind: 'sun_cloud', pct: 50 }, { kind: 'sun', pct: 50 }]]);
+  const lines = app.shareText({ name: 'Sölden', id: 'at-soelden' }, doc, 'top').split('\n');
+  assert.match(lines[1], /^Sat 21 Nov · 59 Fair · snow · \u221222° feels · /);
+  assert.match(lines[2], /^Sun 22 Nov · 97 Excellent · sun and cloud · \u221214° feels · /);
+  assert.match(lines[4], /^Tue 24 Nov · 12 No go · \u221222° feels · /); // a day without it: no word
+  assert.ok(!/%/.test(lines.join(' ')));
+});

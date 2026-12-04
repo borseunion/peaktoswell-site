@@ -915,6 +915,49 @@ button {
   color: var(--slate);
   margin-bottom: 2px;
 }
+.day-sky {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.day-sky span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.day-sky b {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--graphite);
+}
+.day.off .day-sky {
+  color: var(--slate);
+}
+.sky-key {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.sky-key > span {
+  color: var(--slate);
+}
+.sky-key div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  color: var(--graphite);
+}
+.sky-key div span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.sky-key svg {
+  color: var(--ink);
+}
 .day-l1 {
   font-size: 14px;
   font-weight: 700;
