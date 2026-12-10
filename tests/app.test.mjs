@@ -919,3 +919,77 @@ test('the shared text names the sky that holds most of the ski day', () => {
   assert.match(lines[4], /^Tue 24 Nov · 12 No go · \u221222° feels · /); // a day without it: no word
   assert.ok(!/%/.test(lines.join(' ')));
 });
+
+// ---------------------------------------------------------------- the score of yesterday's forecast (engine 0.5.0)
+
+const YESTERDAY = new Date(NOW.getTime() - 24 * HOUR).toISOString();
+const withWas = (list, extra = {}) => ({ ...FORECAST, day_hours: [9, 16], score_was_at: YESTERDAY, ...extra, levels: FORECAST.levels.map((l) => (l.key === 'top' ? { ...l, days: l.days.map((d, n) => (list[n] === undefined ? d : { ...d, score_was: list[n] })) } : l)) });
+
+test('how a score moved since yesterday’s forecast: up, down, and under 3 points no change', () => {
+  assert.deepEqual(app.scoreChange({ score: 72, score_was: 64 }), { was: 64, by: 8, dir: 'up' });
+  assert.deepEqual(app.scoreChange({ score: 84, score_was: 93 }), { was: 93, by: 9, dir: 'down' });
+  assert.deepEqual(app.scoreChange({ score: 91, score_was: 91 }), { was: 91, by: 0, dir: 'same' });
+  assert.deepEqual(app.scoreChange({ score: 0, score_was: 100 }), { was: 100, by: 100, dir: 'down' });
+  assert.deepEqual(app.scoreChange({ score: 100, score_was: 0 }), { was: 0, by: 100, dir: 'up' });
+  // a point or two is what the models move from one run to the next
+  assert.deepEqual([68, 69, 71, 72].map((was) => app.scoreChange({ score: 70, score_was: was }).dir), ['same', 'same', 'same', 'same']);
+  assert.deepEqual(app.scoreChange({ score: 70, score_was: 73 }), { was: 73, by: 3, dir: 'down' });
+  assert.deepEqual(app.scoreChange({ score: 70, score_was: 67 }), { was: 67, by: 3, dir: 'up' });
+  // nothing to compare with: no forecast of yesterday, or the last day, which was not in it
+  for (const day of [null, {}, { score: 70 }, { score_was: 70 }, { score: 70, score_was: null }, { score: 70, score_was: '64' }, { score: 70, score_was: 101 }, { score: 70, score_was: -1 }, { score: null, score_was: 50 }]) {
+    assert.equal(app.scoreChange(day), null, JSON.stringify(day));
+  }
+  assert.deepEqual(app.dayView(DAY('2026-11-21', 59, { score_was: 51 })).change, { was: 51, by: 8, dir: 'up' });
+  assert.equal(app.dayView(DAY('2026-11-21', 59)).change, null);
+});
+
+test('the change under the score: the arrow with the points, and what it was', () => {
+  assert.equal(app.changeHtml(null), '');
+  const up = app.changeHtml({ was: 64, by: 8, dir: 'up' });
+  assert.match(up, /^<div class="day-change" role="img" aria-label="Up 8 since yesterday’s forecast, was 64"><b><svg [^>]*aria-hidden="true"><path d="M12 19\.5v-15[^"]*"><\/path><\/svg>8<\/b><span>was 64<\/span><\/div>$/);
+  const down = app.changeHtml({ was: 93, by: 9, dir: 'down' });
+  assert.match(down, /aria-label="Down 9 since yesterday’s forecast, was 93"><b><svg [^>]*><path d="M12 4\.5v15[^"]*"><\/path><\/svg>9<\/b><span>was 93<\/span>/);
+  assert.notEqual(up.match(/<path d="([^"]*)"/)[1], down.match(/<path d="([^"]*)"/)[1], 'the two arrows are not the same drawing');
+  const same = app.changeHtml({ was: 90, by: 1, dir: 'same' });
+  assert.equal(same, '<div class="day-change" role="img" aria-label="No change since yesterday’s forecast"><span>no change</span></div>');
+});
+
+test('the Forecast tab with yesterday’s scores: under the score’s word, the key, and the hours of the weather', () => {
+  // Sat 59 was 51: up 8. Sun 97 was 99: no change. Mon (out of season) 100 was 80: up 20. Tue: not in yesterday's forecast.
+  const doc = withWas([51, 99, 80]);
+  const html = app.forecastHtml(doc, 'top', NOW.getTime());
+  assert.equal(html.split('class="day-change"').length - 1, 3);
+  assert.match(html, /<div class="score score-lo">59<\/div><span>Fair<\/span><div class="day-change" role="img" aria-label="Up 8 since yesterday’s forecast, was 51"><b><svg.*?<\/svg>8<\/b><span>was 51<\/span><\/div><\/div><div class="day-main">/);
+  assert.match(html, /<div class="score score-hi">97<\/div><span>Excellent<\/span><div class="day-change" [^>]*><span>no change<\/span><\/div><\/div>/);
+  assert.match(html, /<div class="score score-off">100<\/div><span>Excellent<\/span><div class="day-change" [^>]*aria-label="Up 20 [^>]*>/);
+  assert.match(html, /<div class="score score-lo">12<\/div><span>No go<\/span><\/div><div class="day-main">/, 'a day that was not in yesterday’s forecast has nothing under its word');
+  const made = app.fmtStamp(YESTERDAY);
+  assert.equal(made, '20 Nov, 15:00');
+  assert.ok(html.includes(`<div class="change-key"><span>Under the score: the change since yesterday’s forecast (${made}) · under 3 points reads “no change”</span>`));
+  assert.match(html, /<\/svg>Higher<\/span><span><svg [^>]*>.*?<\/svg>Lower<\/span><\/div><\/div>/);
+  assert.ok(html.indexOf('class="change-key"') > html.lastIndexOf('class="day-l2"'), 'the key stands under the list');
+  assert.match(html, /Median of 5 weather models\. Felt temperature, wind and gusts are for the ski day, 09:00–16:00\. Weather data by/);
+  // Another elevation of the same file, whose days have no earlier score: no key; the hours of the weather are the file's.
+  const base = app.forecastHtml(doc, 'base', NOW.getTime());
+  assert.ok(!base.includes('day-change') && !base.includes('change-key') && base.includes('for the ski day, 09:00–16:00'));
+  // A file of an engine before 0.5.0: nothing under the score, no key, and no claim about the hours.
+  const plain = app.forecastHtml(FORECAST, 'top', NOW.getTime());
+  assert.ok(!plain.includes('day-change') && !plain.includes('change-key') && !plain.includes('ski day'));
+  assert.match(plain, /Median of 5 weather models\. Weather data by/);
+  // The time of yesterday's forecast missing or unreadable: the key without it.
+  assert.ok(app.forecastHtml(withWas([51], { score_was_at: 'x' }), 'top', NOW.getTime()).includes('since yesterday’s forecast · under 3 points'));
+  assert.equal(app.changeKeyHtml(doc, null), '');
+  assert.equal(app.dayHoursNote({ day_hours: [9, 16] }), 'Felt temperature, wind and gusts are for the ski day, 09:00–16:00. ');
+  for (const odd of [null, {}, { day_hours: 'x' }, { day_hours: [9] }, { day_hours: [9, '16'] }]) assert.equal(app.dayHoursNote(odd), '');
+});
+
+test('yesterday’s score is not in the shared text, and About says how to read it', () => {
+  const text = app.shareText({ name: 'Sölden', id: 'at-soelden' }, withWas([51, 99, 80]), 'top');
+  assert.equal(text, app.shareText({ name: 'Sölden', id: 'at-soelden' }, FORECAST, 'top'));
+  const about = app.aboutHtml([]);
+  // Which hours the temperature and the wind are for depends on the engine that wrote the file, so About points to the tab's own line.
+  assert.match(about, /The score rates the best four hours of the ski day\. The line under a forecast says which hours its felt temperature, wind and gusts are for\./);
+  assert.ok(!/are for the (whole|ski day)/.test(about));
+  assert.match(about, /what the same day scored in yesterday’s forecast, and by how many points it has moved since\. A move of fewer than 3 points reads “no change”\./);
+  assert.match(about, /0\.10 · early build/);
+});

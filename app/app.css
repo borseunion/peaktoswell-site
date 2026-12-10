@@ -868,6 +868,26 @@ button {
   color: var(--slate);
   white-space: nowrap;
 }
+/* Under the score's word: the change since yesterday's forecast (the arrow and the points), and what it was. */
+.day-change {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  margin-top: 1px;
+}
+.day-change b {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: var(--ink);
+}
+.day.off .day-change b {
+  color: var(--slate);
+}
 .score {
   display: flex;
   align-items: center;
@@ -933,7 +953,8 @@ button {
 .day.off .day-sky {
   color: var(--slate);
 }
-.sky-key {
+.sky-key,
+.change-key {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -941,21 +962,25 @@ button {
   font-size: 12px;
   font-weight: 600;
 }
-.sky-key > span {
+.sky-key > span,
+.change-key > span {
   color: var(--slate);
 }
-.sky-key div {
+.sky-key div,
+.change-key div {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 14px;
   color: var(--graphite);
 }
-.sky-key div span {
+.sky-key div span,
+.change-key div span {
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
-.sky-key svg {
+.sky-key svg,
+.change-key svg {
   color: var(--ink);
 }
 .day-l1 {

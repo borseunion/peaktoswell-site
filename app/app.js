@@ -12,7 +12,7 @@
 //   data/satellite/<id>.json     when the resort's satellite picture was taken, and its credit
 //   data/satellite/<id>.webp     the picture
 
-export const VERSION = '0.9'; // shown on the About screen
+export const VERSION = '0.10'; // shown on the About screen
 export const DATA = 'data/';
 export const STALE_HOURS = 24; // the backend's own rule (publish.py, STALE_AFTER_HOURS)
 const HOUR = 3600 * 1000;
@@ -414,6 +414,49 @@ export function skyKeyHtml(forecast, view) {
   return `<div class="sky-key"><span>Sky during the ski day${hours ? `, ${clock(hours[0])}–${clock(hours[1])}` : ''} · share of its hours</span><div>${Object.keys(SKY).map((kind) => `<span>${skyIcon(kind, 18)}${SKY[kind][0]}</span>`).join('')}</div></div>`;
 }
 
+// What the day scored in yesterday's forecast (engine 0.5.0: score_was in the day, score_was_at in the file).
+// The models move a score by a point or two from one run to the next: under CHANGE_FROM points it reads "no change".
+const CHANGE_FROM = 3;
+
+/**
+ * How a day's score moved since yesterday's forecast: {was, by, dir}, dir being 'up', 'down' or 'same'.
+ * null when the file has no earlier score for the day: no forecast of yesterday to compare with, or the
+ * last of the seven days, which was not in it yet.
+ */
+export function scoreChange(day) {
+  if (!day || !isNumber(day.score) || !isNumber(day.score_was) || day.score_was < 0 || day.score_was > 100) return null;
+  const score = Math.round(day.score);
+  const was = Math.round(day.score_was);
+  const by = Math.abs(score - was);
+  return { was, by, dir: by < CHANGE_FROM ? 'same' : score > was ? 'up' : 'down' };
+}
+
+const ARROW = { up: 'M12 19.5v-15M5.5 11 12 4.5l6.5 6.5', down: 'M12 4.5v15M5.5 13l6.5 6.5 6.5-6.5' };
+const arrowIcon = (dir, size) =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ARROW[dir]}"></path></svg>`;
+
+/** Under the score and its word: the arrow with the points, and what the day scored yesterday. */
+export function changeHtml(change) {
+  if (!change) return '';
+  if (change.dir === 'same') return `<div class="day-change" role="img" aria-label="No change since yesterday’s forecast"><span>no change</span></div>`;
+  const label = `${change.dir === 'up' ? 'Up' : 'Down'} ${change.by} since yesterday’s forecast, was ${change.was}`;
+  return `<div class="day-change" role="img" aria-label="${esc(label)}"><b>${arrowIcon(change.dir, 12)}${change.by}</b><span>was ${change.was}</span></div>`;
+}
+
+/** Under the list: what the line under a score is. '' when no day of the level has one. */
+export function changeKeyHtml(forecast, view) {
+  if (!view || !view.days.some((d) => d.change)) return '';
+  const made = forecast && fmtStamp(forecast.score_was_at);
+  return `<div class="change-key"><span>Under the score: the change since yesterday’s forecast${made ? ` (${esc(made)})` : ''} · under ${CHANGE_FROM} points reads “no change”</span><div><span>${arrowIcon('up', 14)}Higher</span><span>${arrowIcon('down', 14)}Lower</span></div></div>`;
+}
+
+/** 'Felt temperature, wind and gusts are for the ski day, 09:00–16:00. ' for a file of engine 0.5.0 on (day_hours); '' before. */
+export function dayHoursNote(forecast) {
+  const hours = forecast && Array.isArray(forecast.day_hours) && forecast.day_hours.length === 2 && forecast.day_hours.every(isNumber) ? forecast.day_hours : null;
+  const clock = (h) => `${String(h).padStart(2, '0')}:00`;
+  return hours ? `Felt temperature, wind and gusts are for the ski day, ${clock(hours[0])}–${clock(hours[1])}. ` : '';
+}
+
 export function dayView(day, openedBefore = null) {
   const snow = day.new_snow_cm;
   const wind = span(day.wind_kmh);
@@ -426,6 +469,7 @@ export function dayView(day, openedBefore = null) {
     score: isNumber(day.score) ? Math.round(day.score) : null,
     look: scoreClass(day.score),
     rating: ratingWord(day.rating),
+    change: scoreChange(day),
     why: whyText(day),
     sky: skyView(day),
     line1: `${temp(day.feels_c)} feels · ${isNumber(snow) && snow > 0 ? `${snow} cm new` : 'no new snow'}`,
@@ -1127,14 +1171,15 @@ export function forecastHtml(forecast, levelKey, now = Date.now(), openedBefore 
   parts.push(`<div class="fc-head"><span>Ski score 0–100 · best 4 hours of the day</span>${view.best ? `<b>${esc(view.best)}</b>` : ''}</div>`);
   const days = view.days.map(
     (d) =>
-      `<div class="day${d.lifts.kind === 'off' ? ' off' : ''}"><div class="day-date"><b>${esc(d.weekday)}</b><span>${esc(d.short)}</span></div><div class="day-score"><div class="score score-${d.lifts.kind === 'off' ? 'off' : d.look}">${esc(d.score ?? '–')}</div><span>${esc(d.rating)}</span></div><div class="day-main">${d.why ? `<div class="day-why">${esc(d.why)}</div>` : ''}${skyHtml(d.sky)}<div class="day-l1">${esc(d.line1)}</div><div class="day-l2">${esc(d.line2)}</div>${liftsHtml(d.lifts)}${signs.has(d.date) ? `<div class="day-signs">${signs.get(d.date)}</div>` : ''}</div></div>`,
+      `<div class="day${d.lifts.kind === 'off' ? ' off' : ''}"><div class="day-date"><b>${esc(d.weekday)}</b><span>${esc(d.short)}</span></div><div class="day-score"><div class="score score-${d.lifts.kind === 'off' ? 'off' : d.look}">${esc(d.score ?? '–')}</div><span>${esc(d.rating)}</span>${changeHtml(d.change)}</div><div class="day-main">${d.why ? `<div class="day-why">${esc(d.why)}</div>` : ''}${skyHtml(d.sky)}<div class="day-l1">${esc(d.line1)}</div><div class="day-l2">${esc(d.line2)}</div>${liftsHtml(d.lifts)}${signs.has(d.date) ? `<div class="day-signs">${signs.get(d.date)}</div>` : ''}</div></div>`,
   );
   parts.push(cardOf(days));
   parts.push(skyKeyHtml(forecast, view));
+  parts.push(changeKeyHtml(forecast, view));
   const models = Array.isArray(forecast.models) ? forecast.models.length : 0;
   const made = fmtStamp(forecast.generated_at);
   const off = view.offDays ? ' On days marked out of season the lifts are not expected to run: the score rates the weather only.' : '';
-  parts.push(`<div class="fine">${made ? `Updated ${esc(made)}. ` : ''}${models ? `Median of ${models} weather models. ` : ''}Weather data by <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a>, CC BY 4.0.${off}</div>`);
+  parts.push(`<div class="fine">${made ? `Updated ${esc(made)}. ` : ''}${models ? `Median of ${models} weather models. ` : ''}${dayHoursNote(forecast)}Weather data by <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a>, CC BY 4.0.${off}</div>`);
   if (signs.size) parts.push(`<div class="fine"><b>${esc(STAR_LINE)}</b> The signs with a star are read from the weather at the middle and top elevation; they are not a danger level. <a href="#/about/avalanche">How to read them</a></div>`);
   return parts.join('');
 }
@@ -1263,7 +1308,7 @@ export function aboutHtml(rows) {
     entry('Open-Meteo', 'https://open-meteo.com', 'open-meteo.com', 'Weather model data for the forecast and the avalanche signs.', 'Weather data by Open-Meteo.com, CC BY 4.0.'),
     entry('Copernicus Sentinel-2', 'https://dataspace.copernicus.eu', 'copernicus.eu', 'The satellite image of each resort: the newest clear one.', 'Contains modified Copernicus Sentinel data.'),
   ];
-  const reading = `<div class="panel note-card"><p>The ski score rates the weather only. It does not say whether the lifts run or how much snow lies on the slopes. Under 80, the main reason is named: in cloud, very cold, strong wind, heavy snowfall.</p><p>The small icons show the sky during the ski day, 09:00 to 16:00 at the resort, and the share of those hours each kind holds. Snow that falls at night is counted in the new snow, not in the icons.</p><p>The chance that lifts stop is an estimate from the forecast, not the resort’s decision.</p></div>`;
+  const reading = `<div class="panel note-card"><p>The ski score rates the weather only. It does not say whether the lifts run or how much snow lies on the slopes. Under 80, the main reason is named: in cloud, very cold, strong wind, heavy snowfall.</p><p>The small icons show the sky during the ski day, 09:00 to 16:00 at the resort, and the share of those hours each kind holds. Snow that falls at night is counted in the new snow, not in the icons.</p><p>The score rates the best four hours of the ski day. The line under a forecast says which hours its felt temperature, wind and gusts are for.</p><p>Under a score: what the same day scored in yesterday’s forecast, and by how many points it has moved since. A move of fewer than 3 points reads “no change”.</p><p>The chance that lifts stop is an estimate from the forecast, not the resort’s decision.</p></div>`;
   const fact = (key, value) => `<div class="kv fact"><span>${key}</span><span class="v">${esc(value)}</span></div>`;
   return `<div class="topline"><div class="brand">PEAKTOSWELL</div><span></span></div><main class="screen"><h1>About &amp; data sources</h1><p class="lead">Live lift and slope status, a 7-day forecast at three elevations, a satellite image and the official avalanche danger for ${rows.length} European ski resorts. Free, no ads, no accounts.</p><div class="sec"><h2>Read more</h2><span></span></div><div class="card"><a class="entry entry-link" href="#/about/avalanche"><div class="entry-top"><b>Avalanche information*</b>${ICON.go}</div><p>The official level, our signs, what they cannot see</p></a></div><div class="sec"><h2>Data sources</h2><span></span></div>${cardOf(sources)}<div class="sec"><h2>How to read it</h2><span></span></div>${reading}<div class="panel">${fact('Publisher', 'Boris Zarev')}${fact('Version', `${VERSION} · early build`)}</div><div class="fine">Resort photos and ski maps come with later builds.</div></main>${navHtml('about')}`;
 }

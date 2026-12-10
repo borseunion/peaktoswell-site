@@ -80,6 +80,11 @@ await shot(page, '10-soelden-status', true);
 await page.getByRole('link', { name: 'Forecast', exact: true }).click();
 await page.waitForSelector('.day');
 await shot(page, '11-soelden-forecast-top', true);
+// The change since yesterday's forecast under the score (0.10). Needs files of engine 0.5.0 (score_was); before them nothing is drawn.
+const changes = await page.locator('.day-change').evaluateAll((nodes) => nodes.map((n) => ({ text: n.innerText.replace(/\n/g, ' '), label: n.getAttribute('aria-label'), wide: n.scrollWidth > n.parentElement.clientWidth + 1 })));
+console.log('change under the score:', changes.length, 'days |', changes.map((c) => c.text).join(' · '), '| key:', await page.locator('.change-key').count(), '| hours of the weather named:', await page.locator('.fine', { hasText: 'for the ski day' }).count());
+if (changes.some((c) => c.wide)) problems.push('a change under the score is wider than the score column');
+if (changes.length && !(await page.locator('.change-key').count())) problems.push('days carry a change under the score, but the key under the list is missing');
 await page.getByRole('button', { name: /Base/ }).click();
 await shot(page, '12-soelden-forecast-base', true);
 // Copy and Share (0.8): the text reaches the clipboard and names the elevation on screen; this Chrome has no share menu, so Share shows the two links.
